@@ -1,106 +1,83 @@
-# 🌊 AI-Based Reservoir Evaporation & Water Level Prediction System
+# 🌊 HYDRA-PINN v2.0: Dual-Domain Physics-Informed Deep Learning for Coupled Reservoir Evaporation, Dynamic 3D Bathymetry & Groundwater Table Forecasting
 
-An end-to-end physics-informed Machine Learning and Web Application platform for predicting daily water reservoir evaporation loss, forecasting water storage depletion, and analyzing meteorological drivers across any dam location worldwide.
+An end-to-end, research-grade **Physics-Informed Deep Learning (PINN)** and **Interactive 3D/2D Digital Twin** platform that jointly forecasts:
+1. **Open-Water Reservoir Evaporation** ($E_{\text{lake}}$, mm/day) with 1D vertical thermal heat-storage lag ($G \neq 0$)
+2. **Dynamic Reservoir Water Level** ($H_{\text{res}}$, m ASL) via 3D Elevation–Area–Capacity ($H\text{-}A\text{-}V$) bathymetry
+3. **Adjacent Unconfined Groundwater Table Depth** ($h_{\text{gw}}$, m BGL) via Darcy–Boussinesq aquifer seepage coupling
 
-Developed as a **Semester Main Project**, this system defaults to **Khadakwasla Dam (Pune, India)** while maintaining complete location independence to support any global reservoir via coordinates or local hardware pan sensor data.
+Built from scratch as a major scientific evolution over v1, HYDRA-PINN v2.0 eliminates synthetic target leakage, resolves the $G=0$ seasonal thermal hysteresis bias, disentangles **atmospheric evaporative loss vs. subsurface aquifer seepage**, provides **distribution-free 95% Split Conformal Prediction intervals**, and validates across **4 Indian climatic regimes** over 10 years of real ECMWF ERA5 reanalysis (2016–2025, 14,612 daily records).
 
 ---
 
-## 📌 Project Highlights & Key Features
+## 🔬 Key Scientific Innovations
 
-1. **Location-Agnostic & Live Weather Integration**:
-   - Built-in REST client for **Open-Meteo & NASA POWER APIs**.
-   - Presets for **Khadakwasla Dam** (18.4419°N, 73.7628°E), **Koyna Dam**, **Tehri Dam**, or any custom latitude/longitude worldwide.
-   - Real-time 7-day weather forecasting and daily volumetric water loss prediction.
+1. **Zero-Leakage Multi-Source Real Data Pipeline (`hydra/data/ingestion.py`)**
+   - Ingests 10 years (2016–2025) of real daily **ECMWF ERA5** reanalysis + live 7-day forecasts via Open-Meteo for **4 Indian reservoirs**:
+     - **Khadakwasla Dam** (Pune, Maharashtra — *Semi-Arid Deccan*)
+     - **Koyna Dam** (Satara, Maharashtra — *Humid Western Ghats*)
+     - **Tehri Dam** (Uttarakhand — *Alpine Himalayan*)
+     - **Bisalpur Dam** (Rajasthan — *Arid Semi-Desert*)
+   - Strictly chronological splits: **Train (2016–2022)**, **Conformal Calibration/Val (2023)**, **Held-Out Test (2024–2025)**.
 
-2. **Physics-Informed Machine Learning Architecture**:
-   - Integrates the **WMO FAO-56 Penman-Monteith Thermodynamic Benchmark Equation** alongside 6 Machine Learning & Neural Network models:
-     - **FAO-56 Penman-Monteith Equation** (Physics Baseline)
-     - **Multi-Layer Perceptron (ANN)**
-     - **Support Vector Regressor (SVR)**
-     - **Gradient Boosting Regressor (GBDT)**
-     - **Extra Trees Regressor**
-     - **Random Forest Regressor**
-     - **Ridge Regression**
+2. **Coupled Hydro-Thermodynamic Physics Engine (`hydra/physics/`)**
+   - **`thermal_lake.py`**: 1D Lake Thermal Stratification & Equilibrium Temperature model (De Bruin 1982 / Finch 2001) computing dynamic water surface temperature $T_w(t)$ and heat-storage flux $G(t) \neq 0$, plus **5 classical evaporation physics benchmarks** (Finch Open-Water, FAO-56 PM, Priestley-Taylor, Dalton-Rohwer, Hargreaves-Samani).
+   - **`bathymetry.py`**: Power-law 3D Elevation–Area–Capacity ($H\text{-}A\text{-}V$) hypsometry ($V \propto h^p, A \propto h^{p-1}$), satellite NDWI-equivalent surface water footprint, and 3D terrain mesh generator.
+   - **`aquifer_coupling.py`**: Coupled daily reservoir mass-balance + Darcy–Boussinesq unconfined aquifer solver separating **atmospheric evaporation** from **subsurface seepage**.
 
-3. **Key Meteorological Parameters Considered**:
-   - **Temperature**: Max, Min, and Mean Daily Temperature (°C)
-   - **Relative Humidity**: Mean daily relative humidity (%)
-   - **Wind Speed**: Wind speed converted to 2m height ($u_2$ in m/s)
-   - **Solar Radiation**: Shortwave solar radiation sum ($\text{MJ/m}^2/\text{day}$) & sunshine hours
-   - **Vapor Pressure Deficit (VPD)**: Atmospheric drying power ($\text{kPa}$)
-   - **Atmospheric Pressure**: Surface pressure ($\text{hPa}$)
-   - **Reservoir Surface Area**: Surface area ($\text{km}^2$) for volume loss calculations ($\text{Liters}$ / $\text{MCM}$)
-   - **Hardware Evaporation Pan Readings**: Pan sensor baseline ($E_{pan}$ in mm/day)
+3. **HYDRA-PINN Deep Learning Architecture (`hydra/models/pinn_model.py`)**
+   - **Bi-LSTM + Temporal Self-Attention** over 14-day sliding windows jointly predicting $(E_{\text{lake}}, H_{\text{res}}, h_{\text{gw}})$.
+   - **Composite Physics-Informed Loss**:
+     $$\mathcal{L}_{\text{HYDRA-PINN}} = \mathcal{L}_{\text{data}} + \lambda_1 \mathcal{L}_{\text{energy}} + \lambda_2 \mathcal{L}_{\text{hydro\_continuity}} + \lambda_3 \mathcal{L}_{\text{mono}}$$
+     where $\mathcal{L}_{\text{mono}}$ uses PyTorch `autograd` to enforce thermodynamic monotonicity ($\partial \hat{E}/\partial T \ge 0$, $\partial \hat{E}/\partial R_s \ge 0$, $\partial \hat{E}/\partial RH \le 0$).
 
-4. **Model Performance Evaluation Leaderboard**:
-   - Evaluated on test split using standard hydrologic and statistical metrics:
-     - **$R^2$ Score** (Up to 0.9983)
-     - **RMSE** (Root Mean Squared Error mm/day)
-     - **MAE** (Mean Absolute Error mm/day)
-     - **NSE** (Nash-Sutcliffe Efficiency)
-     - **MAPE** (Mean Absolute Percentage Error %)
+4. **Hydrological Evaluation, Conformal UQ & Explainable AI (`hydra/models/trainer.py`)**
+   - Evaluates **7 models** (HYDRA-PINN, $G=0$ Ablation, No-Physics Bi-LSTM Ablation, 1D-CNN+GRU, HistGBDT, Random Forest, Ridge) using **$R^2$, RMSE, MAE, NSE, Kling-Gupta Efficiency (KGE), Willmott's $d$, PBIAS, and Monotonicity Violation Rate (%)**.
+   - **Split Conformal Prediction** for verified 80% & 95% uncertainty bands.
+   - **Integrated Gradients XAI**, seasonal driver shift analysis, and 14-day temporal attention visualization.
 
-5. **Interactive Streamlit Web Dashboard**:
-   - **Tab 1: 🌐 Live 7-Day Forecast & Evaporation Predictor**: Live weather API fetch and 7-day predicted evaporation loss depth + volumetric loss in liters.
-   - **Tab 2: 📊 Exploratory Data Analysis (EDA)**: Interactive diagnostic heatmaps, scatter plots, and seasonal trends.
-   - **Tab 3: 🏆 Multi-Model Leaderboard**: Model evaluation charts and test set predictions comparison.
-   - **Tab 4: 💧 Volumetric Loss & Storage Gauge Calculator**: Calculates storage depletion over $N$ days and converts lost water volume to equivalent days of drinking water supply for Pune City (1.4 Billion Liters/day demand).
-   - **Tab 5: 🧪 "What-If" Climate Shift Simulator**: Simulates temperature rise (+0.5°C to +5.0°C), wind variations, and humidity shifts.
+5. **Interactive 7-Tab 3D/2D Streamlit Digital Twin (`app.py`)**
+   - Live 7-Day Coupled Forecast, Interactive 3D Reservoir Bathymetry & 2D Aquifer Cross-Section, Thermal Hysteresis & 5-Physics Benchmarks, PINN Leaderboard & Ablations, XAI & Conformal UQ, 4-Dam Cross-Climate Comparison, and CMIP6 Warming & Pumping Stress Simulator.
 
 ---
 
 ## 🛠️ Project Structure
 
-```
-EDI_Sem5/
-├── app.py                      # Interactive Streamlit Web Application Dashboard
-├── src/
-│   ├── data_loader.py          # Data ingestion engine (Open-Meteo REST API & Fallback generator)
-│   ├── physics_penman.py       # FAO-56 Penman-Monteith thermodynamic physics model
-│   ├── eda_analysis.py         # Diagnostic EDA plot generator & statistical summary
-│   └── model_trainer.py        # Multi-model training, evaluation & leaderboard builder
-├── data/
-│   ├── khadakwasla_evaporation_dataset.csv   # Cleaned 4-year daily meteorological dataset
-│   └── eda_plots/              # High-resolution diagnostic figures (correlation, trends)
-├── models/
-│   ├── model_performance_leaderboard.csv     # Model metric comparison table
-│   └── trained_models.pkl      # Serialized ML model artifacts & features
-└── README.md                   # Project documentation
+```text
+hydra-evaporation-and-water-table-prediction/
+├── app.py                                # 7-Tab Interactive 3D/2D Streamlit Digital Twin
+├── requirements.txt                      # Python dependencies
+├── hydra/
+│   ├── config.py                         # Physical & hydrogeological registry for 4 Indian dams
+│   ├── data/
+│   │   └── ingestion.py                  # Open-Meteo ERA5 10-year archive & live 7-day forecast client
+│   ├── physics/
+│   │   ├── bathymetry.py                 # 3D H-A-V hypsometry & basin mesh generator
+│   │   ├── thermal_lake.py               # 1D thermal storage (G != 0) + 5 classical physics models
+│   │   └── aquifer_coupling.py           # Coupled reservoir mass-balance & Darcy-Boussinesq aquifer solver
+│   └── models/
+│       ├── metrics.py                    # R2, RMSE, NSE, KGE, Willmott d, PBIAS, Split Conformal UQ
+│       ├── pinn_model.py                 # PyTorch HYDRA-PINN, CNN-GRU & Autograd Physics Loss
+│       └── trainer.py                    # End-to-end training, ablations, XAI, UQ & 300-DPI figures
+├── data/                                 # Cached ERA5 raw & coupled processed datasets (4 dams)
+├── models/                               # Saved PyTorch bundle, leaderboards & XAI/UQ summary JSON
+├── reports/figures/                      # 6 publication-grade 300-DPI figures
+└── docs/                                 # Publication-ready IEEE Research Paper manuscript & PDF
 ```
 
 ---
 
-## 🚀 How to Run the Application
+## 🚀 Quick Start
 
-### 1. Execute Data Ingestion & Model Training Pipeline
 ```bash
-# Fetch weather data & generate physics benchmark
-python src/physics_penman.py
+# 1. Fetch 10-year ERA5 reanalysis for all 4 climatic reservoirs
+python -m hydra.data.ingestion
 
-# Run Exploratory Data Analysis (EDA)
-python src/eda_analysis.py
+# 2. Run coupled thermal-bathymetry-aquifer physics solver
+python -m hydra.physics.aquifer_coupling
 
-# Train & evaluate all 6 ML/DL models
-python src/model_trainer.py
-```
+# 3. Train HYDRA-PINN, ablations, baselines, XAI, Conformal UQ & generate 6 figures
+python -m hydra.models.trainer
 
-### 2. Launch Interactive Web Dashboard
-```bash
+# 4. Launch the interactive 3D/2D Digital Twin dashboard
 streamlit run app.py
 ```
-The application will open automatically in your browser at `http://localhost:8501`.
-
----
-
-## 📊 Model Leaderboard Summary
-
-| Model | $R^2$ Score | RMSE (mm/day) | MAE (mm/day) | NSE | MAPE (%) |
-|---|---|---|---|---|---|
-| **FAO-56 Penman Monteith (Physics Baseline)** | **0.9983** | **0.1460** | **0.1159** | **0.9983** | **2.14%** |
-| **Multi-Layer Perceptron (ANN)** | **0.9959** | **0.2235** | **0.1769** | **0.9959** | **3.25%** |
-| **Support Vector Regressor (SVR)** | **0.9957** | **0.2312** | **0.1637** | **0.9957** | **2.90%** |
-| **Gradient Boosting Regressor** | **0.9923** | **0.3072** | **0.2088** | **0.9923** | **3.27%** |
-| **Extra Trees Regressor** | **0.9917** | **0.3202** | **0.2066** | **0.9917** | **3.05%** |
-| **Random Forest Regressor** | **0.9887** | **0.3734** | **0.2465** | **0.9887** | **3.63%** |
-| **Ridge Regression** | **0.9873** | **0.3960** | **0.2957** | **0.9873** | **4.85%** |

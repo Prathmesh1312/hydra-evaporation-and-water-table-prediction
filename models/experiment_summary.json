@@ -1,0 +1,417 @@
+{
+  "conformal": {
+    "conformal_evap": {
+      "q_95": 0.2064,
+      "q_80": 0.1184,
+      "cov_95": 94.8,
+      "cov_80": 73.81
+    },
+    "conformal_level": {
+      "q_95": 0.0737,
+      "q_80": 0.0405,
+      "cov_95": 95.16,
+      "cov_80": 84.49
+    },
+    "conformal_gw": {
+      "q_95": 0.01,
+      "q_80": 0.0054,
+      "cov_95": 95.53,
+      "cov_80": 82.85
+    }
+  },
+  "xai": {
+    "feature_importance_pct": {
+      "evap_lake_mm": {
+        "temp_max_c": 3.29,
+        "temp_min_c": 3.5,
+        "temp_mean_c": 3.32,
+        "humidity_pct": 6.76,
+        "wind_10m_ms": 7.51,
+        "solar_rad_mj": 21.85,
+        "precip_mm": 2.53,
+        "pressure_hpa": 2.22,
+        "sin_doy": 15.79,
+        "cos_doy": 11.66,
+        "prev_water_level_m": 4.81,
+        "prev_gw_depth_bgl_m": 6.27,
+        "prev_evap_lake_mm": 7.26,
+        "prev_inflow_mcm": 3.22
+      },
+      "water_level_m": {
+        "temp_max_c": 0.91,
+        "temp_min_c": 1.51,
+        "temp_mean_c": 1.02,
+        "humidity_pct": 1.94,
+        "wind_10m_ms": 1.44,
+        "solar_rad_mj": 2.58,
+        "precip_mm": 1.2,
+        "pressure_hpa": 1.27,
+        "sin_doy": 3.14,
+        "cos_doy": 2.86,
+        "prev_water_level_m": 74.45,
+        "prev_gw_depth_bgl_m": 1.95,
+        "prev_evap_lake_mm": 1.7,
+        "prev_inflow_mcm": 4.03
+      },
+      "gw_depth_bgl_m": {
+        "temp_max_c": 0.72,
+        "temp_min_c": 1.23,
+        "temp_mean_c": 0.6,
+        "humidity_pct": 1.56,
+        "wind_10m_ms": 1.0,
+        "solar_rad_mj": 2.09,
+        "precip_mm": 0.82,
+        "pressure_hpa": 0.96,
+        "sin_doy": 2.74,
+        "cos_doy": 2.47,
+        "prev_water_level_m": 1.0,
+        "prev_gw_depth_bgl_m": 81.04,
+        "prev_evap_lake_mm": 1.01,
+        "prev_inflow_mcm": 2.76
+      }
+    },
+    "seasonal_evap_attribution_pct": {
+      "Summer (Mar-May)": {
+        "temp_max_c": 4.4,
+        "temp_min_c": 3.17,
+        "temp_mean_c": 4.44,
+        "humidity_pct": 4.46,
+        "wind_10m_ms": 4.47,
+        "solar_rad_mj": 27.3,
+        "precip_mm": 1.73,
+        "pressure_hpa": 1.45,
+        "sin_doy": 21.91,
+        "cos_doy": 7.24,
+        "prev_water_level_m": 3.85,
+        "prev_gw_depth_bgl_m": 4.15,
+        "prev_evap_lake_mm": 9.43,
+        "prev_inflow_mcm": 1.98
+      },
+      "Monsoon (Jun-Sep)": {
+        "temp_max_c": 3.5,
+        "temp_min_c": 4.05,
+        "temp_mean_c": 1.86,
+        "humidity_pct": 9.17,
+        "wind_10m_ms": 6.59,
+        "solar_rad_mj": 23.3,
+        "precip_mm": 2.18,
+        "pressure_hpa": 2.25,
+        "sin_doy": 10.87,
+        "cos_doy": 15.91,
+        "prev_water_level_m": 4.27,
+        "prev_gw_depth_bgl_m": 7.25,
+        "prev_evap_lake_mm": 6.64,
+        "prev_inflow_mcm": 2.15
+      },
+      "Winter (Oct-Feb)": {
+        "temp_max_c": 1.75,
+        "temp_min_c": 3.23,
+        "temp_mean_c": 3.8,
+        "humidity_pct": 6.51,
+        "wind_10m_ms": 12.16,
+        "solar_rad_mj": 13.78,
+        "precip_mm": 3.88,
+        "pressure_hpa": 3.09,
+        "sin_doy": 14.65,
+        "cos_doy": 11.64,
+        "prev_water_level_m": 6.56,
+        "prev_gw_depth_bgl_m": 7.53,
+        "prev_evap_lake_mm": 5.49,
+        "prev_inflow_mcm": 5.94
+      }
+    },
+    "temporal_attention_weights": {
+      "t-13": 0.0533,
+      "t-12": 0.0498,
+      "t-11": 0.0492,
+      "t-10": 0.0486,
+      "t-9": 0.048,
+      "t-8": 0.0479,
+      "t-7": 0.0483,
+      "t-6": 0.0496,
+      "t-5": 0.0523,
+      "t-4": 0.0573,
+      "t-3": 0.0667,
+      "t-2": 0.0857,
+      "t-1": 0.1272,
+      "t-0": 0.2161
+    }
+  },
+  "train_history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.08290252101030972,
+      "val_mse": 0.012737986631691456
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.017837726814528585,
+      "val_mse": 0.00884619727730751
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.014030102143166067,
+      "val_mse": 0.00671410234645009
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.012532211978811188,
+      "val_mse": 0.00506961066275835
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.011293900028952182,
+      "val_mse": 0.004590085707604885
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.010646206635905901,
+      "val_mse": 0.004678056109696627
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.009773487579118837,
+      "val_mse": 0.005862873047590256
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.00894450508661357,
+      "val_mse": 0.005649528931826353
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.008533982663849957,
+      "val_mse": 0.003386448137462139
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.007722590700160691,
+      "val_mse": 0.004364535212516785
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.007196662063770355,
+      "val_mse": 0.0033064603339880705
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.007077598578016974,
+      "val_mse": 0.0036100498400628567
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.0077879875691589835,
+      "val_mse": 0.0034572691656649113
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.0064651051924689345,
+      "val_mse": 0.0037594351451843977
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.006302428714234314,
+      "val_mse": 0.0035245672333985567
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.005785938169597019,
+      "val_mse": 0.0030551583040505648
+    },
+    {
+      "epoch": 17,
+      "train_loss": 0.006298104482445663,
+      "val_mse": 0.0028194591868668795
+    },
+    {
+      "epoch": 18,
+      "train_loss": 0.005802604143891036,
+      "val_mse": 0.0026084661949425936
+    },
+    {
+      "epoch": 19,
+      "train_loss": 0.005713500874062283,
+      "val_mse": 0.003249208675697446
+    },
+    {
+      "epoch": 20,
+      "train_loss": 0.00520422145749474,
+      "val_mse": 0.0028779569547623396
+    },
+    {
+      "epoch": 21,
+      "train_loss": 0.005123913222314508,
+      "val_mse": 0.002651012735441327
+    },
+    {
+      "epoch": 22,
+      "train_loss": 0.004694141807751987,
+      "val_mse": 0.0028151373844593763
+    },
+    {
+      "epoch": 23,
+      "train_loss": 0.004808475574729309,
+      "val_mse": 0.002441505901515484
+    },
+    {
+      "epoch": 24,
+      "train_loss": 0.0045490266566818064,
+      "val_mse": 0.0027274631429463625
+    },
+    {
+      "epoch": 25,
+      "train_loss": 0.00406486469492938,
+      "val_mse": 0.00229068985208869
+    },
+    {
+      "epoch": 26,
+      "train_loss": 0.004035111289083144,
+      "val_mse": 0.00262134219519794
+    },
+    {
+      "epoch": 27,
+      "train_loss": 0.004134821239007454,
+      "val_mse": 0.003069210099056363
+    },
+    {
+      "epoch": 28,
+      "train_loss": 0.003990920517492426,
+      "val_mse": 0.003516908036544919
+    },
+    {
+      "epoch": 29,
+      "train_loss": 0.0037665347075115357,
+      "val_mse": 0.0020517492666840553
+    },
+    {
+      "epoch": 30,
+      "train_loss": 0.0036850421454035455,
+      "val_mse": 0.0024964262265712023
+    },
+    {
+      "epoch": 31,
+      "train_loss": 0.0034702478917003014,
+      "val_mse": 0.0022195125930011272
+    },
+    {
+      "epoch": 32,
+      "train_loss": 0.003465313369501175,
+      "val_mse": 0.0024800319224596024
+    },
+    {
+      "epoch": 33,
+      "train_loss": 0.0033434460149289534,
+      "val_mse": 0.0020763776265084743
+    },
+    {
+      "epoch": 34,
+      "train_loss": 0.003080204226036708,
+      "val_mse": 0.002252057660371065
+    },
+    {
+      "epoch": 35,
+      "train_loss": 0.003202673550569902,
+      "val_mse": 0.001896466943435371
+    },
+    {
+      "epoch": 36,
+      "train_loss": 0.002969164535572561,
+      "val_mse": 0.002103073988109827
+    },
+    {
+      "epoch": 37,
+      "train_loss": 0.003024682818951013,
+      "val_mse": 0.0020800698548555374
+    },
+    {
+      "epoch": 38,
+      "train_loss": 0.0030523926495303545,
+      "val_mse": 0.002090608235448599
+    },
+    {
+      "epoch": 39,
+      "train_loss": 0.0028821959938884144,
+      "val_mse": 0.001880140625871718
+    },
+    {
+      "epoch": 40,
+      "train_loss": 0.0027845844582822265,
+      "val_mse": 0.0017962470883503556
+    },
+    {
+      "epoch": 41,
+      "train_loss": 0.0027523921786888846,
+      "val_mse": 0.0018966017523780465
+    },
+    {
+      "epoch": 42,
+      "train_loss": 0.0027281630404361163,
+      "val_mse": 0.0018727716524153948
+    },
+    {
+      "epoch": 43,
+      "train_loss": 0.002610897167499554,
+      "val_mse": 0.0017050273017957807
+    },
+    {
+      "epoch": 44,
+      "train_loss": 0.0026710938590650377,
+      "val_mse": 0.001904075383208692
+    },
+    {
+      "epoch": 45,
+      "train_loss": 0.0026120396581328447,
+      "val_mse": 0.0018099172739312053
+    },
+    {
+      "epoch": 46,
+      "train_loss": 0.002536698502033659,
+      "val_mse": 0.001921524410136044
+    },
+    {
+      "epoch": 47,
+      "train_loss": 0.002505674412018166,
+      "val_mse": 0.0018414828227832913
+    },
+    {
+      "epoch": 48,
+      "train_loss": 0.002531823193894273,
+      "val_mse": 0.0019273960497230291
+    },
+    {
+      "epoch": 49,
+      "train_loss": 0.0024664788211059604,
+      "val_mse": 0.0017165392637252808
+    },
+    {
+      "epoch": 50,
+      "train_loss": 0.0024643263332467915,
+      "val_mse": 0.0017769477562978864
+    },
+    {
+      "epoch": 51,
+      "train_loss": 0.0024144044325346307,
+      "val_mse": 0.0017713028937578201
+    },
+    {
+      "epoch": 52,
+      "train_loss": 0.002416621778004404,
+      "val_mse": 0.0017464893171563745
+    },
+    {
+      "epoch": 53,
+      "train_loss": 0.0024225004244193414,
+      "val_mse": 0.0017391914734616876
+    },
+    {
+      "epoch": 54,
+      "train_loss": 0.0024025035396644493,
+      "val_mse": 0.0017644672188907862
+    },
+    {
+      "epoch": 55,
+      "train_loss": 0.0024144358761655793,
+      "val_mse": 0.0017511964542791247
+    }
+  ]
+}

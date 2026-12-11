@@ -1,366 +1,560 @@
-import os
-import joblib
-import pandas as pd
+"""
+HYDRA-PINN v2.0 — Interactive 3D/2D Reservoir Evaporation, Dynamic Bathymetry
+& Groundwater Table Digital Twin Dashboard.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
 import numpy as np
-import streamlit as st
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from datetime import datetime
+import streamlit as st
+import torch
 
-from src.data_loader import ReservoirDataLoader, DEFAULT_DAM_NAME, DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_SURFACE_AREA_KM2, DEFAULT_MAX_CAPACITY_MCM
-from src.physics_penman import calculate_fao56_penman_monteith
+from hydra.config import (
+    DEFAULT_RESERVOIR_KEY,
+    FIGURES_DIR,
+    HISTORICAL_CASES,
+    MODELS_DIR,
+    PROCESSED_DATA_DIR,
+    PUNE_DAILY_DEMAND_LITERS,
+    RESERVOIRS,
+)
+from hydra.data.ingestion import fetch_live_forecast
+from hydra.models.pinn_model import HydraPINN
+from hydra.models.trainer import RAW_FEATURES, SEQ_LEN, prepare_coupled_features
+from hydra.physics.aquifer_coupling import run_coupled_hydrology_simulation
+from hydra.physics.bathymetry import ReservoirBathymetry
+from hydra.physics.thermal_lake import simulate_thermal_lake_and_physics
 
-# Page Configuration
 st.set_page_config(
-    page_title="AI Reservoir Evaporation & Water Level Predictor",
-    page_icon="💧",
+    page_title="HYDRA-PINN v2.0 | Reservoir & Groundwater Digital Twin",
+    page_icon="🌊",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Custom Styling
-st.markdown("""
+st.markdown(
+    """
 <style>
-    .main-title {
-        font-size: 2.5rem;
+    .hero-banner {
+        background: linear-gradient(120deg, #0f172a 0%, #0f4c81 60%, #0284c7 100%);
+        color: #ffffff;
+        padding: 1.4rem 1.8rem;
+        border-radius: 14px;
+        margin-bottom: 1.2rem;
+        box-shadow: 0 6px 20px rgba(15, 76, 129, 0.18);
+    }
+    .hero-title {
+        font-size: 2.0rem;
         font-weight: 800;
-        color: #1b4f72;
-        margin-bottom: 0.2rem;
+        margin: 0 0 0.25rem 0;
+        letter-spacing: -0.5px;
     }
-    .sub-title {
-        font-size: 1.1rem;
-        color: #566573;
-        margin-bottom: 1.5rem;
+    .hero-sub {
+        font-size: 0.98rem;
+        color: #e0f2fe;
+        margin: 0;
     }
-    .metric-card {
-        background: linear-gradient(135deg, #ebf5fb 0%, #d4efdf 100%);
-        padding: 1.2rem;
-        border-radius: 12px;
-        border-left: 5px solid #2980b9;
-        margin-bottom: 1rem;
+    .kpi-card {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-left: 5px solid #0284c7;
+        border-radius: 10px;
+        padding: 0.9rem 1.1rem;
+        margin-bottom: 0.8rem;
     }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: bold;
-        color: #1a5276;
+    .kpi-label {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #475569;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
     }
-    .metric-label {
-        font-size: 0.9rem;
-        color: #515a5a;
+    .kpi-val {
+        font-size: 1.55rem;
+        font-weight: 800;
+        color: #0f172a;
+        margin-top: 2px;
+    }
+    .kpi-delta {
+        font-size: 0.8rem;
+        color: #0284c7;
         font-weight: 600;
     }
 </style>
-""", unsafe_allow_html=True)
-
-# App Header
-st.markdown("<div class='main-title'>🌊 AI-Based Reservoir Evaporation & Water Level Predictor</div>", unsafe_allow_html=True)
-st.markdown("<div class='sub-title'>Physics-Informed Machine Learning System for Dam Evaporation Estimation & Volumetric Loss Analysis</div>", unsafe_allow_html=True)
-
-# Load Trained Models & Dataset
-@st.cache_resource
-def load_model_artifacts():
-    model_path = "models/trained_models.pkl"
-    if os.path.exists(model_path):
-        return joblib.load(model_path)
-    return None
-
-@st.cache_data
-def load_historical_dataset():
-    data_path = "data/khadakwasla_evaporation_dataset.csv"
-    if os.path.exists(data_path):
-        df = pd.read_csv(data_path)
-        df['date'] = pd.to_datetime(df['date'])
-        return df
-    return None
-
-artifacts = load_model_artifacts()
-hist_df = load_historical_dataset()
-
-# Sidebar Setup
-st.sidebar.image("https://img.icons8.com/color/96/dam.png", width=70)
-st.sidebar.title("🏞️ Reservoir & Location Settings")
-
-preset_dams = {
-    "Khadakwasla Dam (Pune, India)": {"lat": 18.4419, "lon": 73.7628, "area": 14.8, "capacity": 86.0},
-    "Koyna Dam (Maharashtra, India)": {"lat": 17.3986, "lon": 73.7490, "area": 115.3, "capacity": 2797.0},
-    "Tehri Dam (Uttarakhand, India)": {"lat": 30.3775, "lon": 78.4800, "area": 52.0, "capacity": 3540.0},
-    "Custom Location / Dam": {"lat": DEFAULT_LATITUDE, "lon": DEFAULT_LONGITUDE, "area": 10.0, "capacity": 50.0}
-}
-
-selected_dam = st.sidebar.selectbox("Select Target Reservoir:", list(preset_dams.keys()))
-
-if selected_dam == "Custom Location / Dam":
-    lat = st.sidebar.number_input("Latitude (°N):", value=DEFAULT_LATITUDE, format="%.4f")
-    lon = st.sidebar.number_input("Longitude (°E):", value=DEFAULT_LONGITUDE, format="%.4f")
-    surface_area = st.sidebar.number_input("Reservoir Surface Area (km²):", value=10.0, min_value=0.1, step=1.0)
-    capacity_mcm = st.sidebar.number_input("Max Capacity (Million m³):", value=50.0, min_value=1.0, step=5.0)
-else:
-    info = preset_dams[selected_dam]
-    lat, lon = info["lat"], info["lon"]
-    surface_area = info["area"]
-    capacity_mcm = info["capacity"]
-    st.sidebar.info(f"📍 **Coordinates:** {lat}°N, {lon}°E\n📐 **Surface Area:** {surface_area} km²\n💧 **Capacity:** {capacity_mcm} MCM")
-
-st.sidebar.markdown("---")
-st.sidebar.subheader("🤖 Active ML Models")
-selected_model_name = st.sidebar.selectbox(
-    "Primary Predictor Model:", 
-    ["FAO-56 Penman Monteith (Physics Baseline)", "Multi-Layer Perceptron (ANN)", "Support Vector Regressor (SVR)", "Gradient Boosting Regressor", "Extra Trees Regressor", "Random Forest Regressor", "Ridge Regression"]
+""",
+    unsafe_allow_html=True,
 )
 
-# Tabs Navigation
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🌐 Live Forecast & Evaporation Predictor", 
-    "📊 Exploratory Data Analysis (EDA)", 
-    "🏆 Model Comparison Leaderboard", 
-    "💧 Volumetric Loss & Water Level", 
-    "🧪 What-If Climate Simulator"
+
+@st.cache_resource
+def load_bundle():
+    bundle_path = MODELS_DIR / "hydra_pinn_bundle.pt"
+    if not bundle_path.exists():
+        return None
+    return torch.load(bundle_path, map_location="cpu", weights_only=False)
+
+
+@st.cache_data
+def load_tables():
+    lb = pd.read_csv(MODELS_DIR / "leaderboard.csv") if (MODELS_DIR / "leaderboard.csv").exists() else None
+    pb = pd.read_csv(MODELS_DIR / "physics_benchmark.csv") if (MODELS_DIR / "physics_benchmark.csv").exists() else None
+    cc = pd.read_csv(MODELS_DIR / "cross_climate_benchmark.csv") if (MODELS_DIR / "cross_climate_benchmark.csv").exists() else None
+    tp = pd.read_csv(MODELS_DIR / "khadakwasla_test_predictions.csv", parse_dates=["date"]) if (MODELS_DIR / "khadakwasla_test_predictions.csv").exists() else None
+    summary = None
+    if (MODELS_DIR / "experiment_summary.json").exists():
+        with open(MODELS_DIR / "experiment_summary.json") as f:
+            summary = json.load(f)
+    return lb, pb, cc, tp, summary
+
+
+@st.cache_data
+def load_reservoir_dataset(key: str) -> pd.DataFrame:
+    path = PROCESSED_DATA_DIR / f"{key}_coupled_dataset.csv"
+    return pd.read_csv(path, parse_dates=["date"])
+
+
+def run_pinn_7day_forecast(bundle: dict, res_key: str, hist_df: pd.DataFrame, live_df: pd.DataFrame) -> pd.DataFrame:
+    """Runs autoregressive 7-day HYDRA-PINN inference anchored on the latest 14-day window."""
+    rm = bundle["reservoir_models"][res_key]
+    profile = RESERVOIRS[res_key]
+    x_scaler = rm["x_scaler"]
+    y_scaler = rm["y_scaler"]
+
+    model = HydraPINN(input_dim=len(RAW_FEATURES), hidden_dim=80, num_layers=2)
+    model.load_state_dict(rm["state_dict"])
+    model.eval()
+
+    hist_prep = prepare_coupled_features(hist_df)
+    window_df = hist_prep.tail(SEQ_LEN - 1).copy()
+
+    cur_lvl = float(hist_df["water_level_m"].iloc[-1])
+    cur_gw = float(hist_df["gw_depth_bgl_m"].iloc[-1])
+    cur_evap = float(hist_df["evap_lake_mm"].iloc[-1])
+    cur_inflow = float(hist_df["inflow_mcm"].iloc[-1])
+
+    preds_evap, preds_lvl, preds_gw = [], [], []
+    seq_rows = window_df[RAW_FEATURES].values.astype(np.float32).tolist()
+
+    for _, row in live_df.iterrows():
+        # Update expected daily inflow dynamically from forecasted rainfall
+        rain_mm = float(row["precip_mm"])
+        est_inflow = max(0.01, 0.65 * cur_inflow + rain_mm * 0.001 * profile.catchment_area_km2 * profile.runoff_coeff * 0.5)
+        feat_vec = [
+            float(row["temp_max_c"]),
+            float(row["temp_min_c"]),
+            float(row["temp_mean_c"]),
+            float(row["humidity_pct"]),
+            float(row["wind_10m_ms"]),
+            float(row["solar_rad_mj"]),
+            rain_mm,
+            float(row["pressure_hpa"]),
+            float(row["sin_doy"]),
+            float(row["cos_doy"]),
+            cur_lvl,
+            cur_gw,
+            cur_evap,
+            est_inflow,
+        ]
+        seq_rows.append(feat_vec)
+        win_arr = np.asarray(seq_rows[-SEQ_LEN:], dtype=np.float32)
+        win_scaled = x_scaler.transform(win_arr).astype(np.float32)[None, :, :]
+
+        with torch.no_grad():
+            pred_s = model(torch.tensor(win_scaled)).numpy()
+        pred_raw = y_scaler.inverse_transform(pred_s)[0]
+
+        p_evap = float(np.clip(pred_raw[0], 0.3, 16.5))
+        p_lvl = float(pred_raw[1])
+        p_gw = float(np.clip(pred_raw[2], 0.4, 100.0))
+
+        preds_evap.append(round(p_evap, 2))
+        preds_lvl.append(round(p_lvl, 3))
+        preds_gw.append(round(p_gw, 3))
+
+        cur_evap, cur_lvl, cur_gw, cur_inflow = p_evap, p_lvl, p_gw, est_inflow
+
+    out = live_df.copy()
+    out["pred_evap_mm"] = preds_evap
+    out["pred_level_m"] = preds_lvl
+    out["pred_gw_bgl_m"] = preds_gw
+    out["evap_lo95"] = np.clip(out["pred_evap_mm"] - rm["q95_evap"], 0.1, None).round(2)
+    out["evap_hi95"] = (out["pred_evap_mm"] + rm["q95_evap"]).round(2)
+    out["lvl_lo95"] = (out["pred_level_m"] - rm["q95_level"]).round(3)
+    out["lvl_hi95"] = (out["pred_level_m"] + rm["q95_level"]).round(3)
+    out["gw_lo95"] = np.clip(out["pred_gw_bgl_m"] - rm["q95_gw"], 0.2, None).round(3)
+    out["gw_hi95"] = (out["pred_gw_bgl_m"] + rm["q95_gw"]).round(3)
+    return out
+
+
+# ==================== HEADER & SIDEBAR ====================
+st.markdown(
+    """
+<div class="hero-banner">
+    <div class="hero-title">🌊 HYDRA-PINN v2.0 — Coupled Reservoir &amp; Groundwater Digital Twin</div>
+    <div class="hero-sub">Dual-Domain Physics-Informed Deep Learning with 1D Thermal Stratification, Dynamic 3D Bathymetry (H-A-V) &amp; Darcy-Boussinesq Aquifer Seepage</div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+bundle = load_bundle()
+leaderboard_df, physics_bench_df, cross_climate_df, test_preds_df, summary = load_tables()
+
+st.sidebar.title("🏞️ Reservoir Digital Twin")
+res_options = {f"{p.name} ({p.climate_zone})": k for k, p in RESERVOIRS.items()}
+selected_label = st.sidebar.selectbox("Select Target Reservoir:", list(res_options.keys()), index=0)
+res_key = res_options[selected_label]
+profile = RESERVOIRS[res_key]
+bathy = ReservoirBathymetry(profile)
+hist_df = load_reservoir_dataset(res_key)
+
+st.sidebar.markdown(
+    f"""
+**📍 Coordinates:** `{profile.lat}°N, {profile.lon}°E`  
+**🌡️ Climate Zone:** `{profile.climate_zone}`  
+**📏 Level Range:** `{profile.dead_level_m} – {profile.frl_m} m ASL`  
+**💧 Gross Capacity:** `{profile.max_capacity_mcm:,.1f} MCM`  
+**📐 Max Surface Area:** `{profile.max_area_km2:,.1f} km²`  
+**🪨 Aquifer $K$ / $S_y$:** `{profile.aquifer_k_mday} m/d` / `{profile.aquifer_sy}`
+"""
+)
+st.sidebar.markdown("---")
+st.sidebar.caption("Data: 26-Year Real ECMWF ERA5 Reanalysis (2000–2025, 56,982 daily records across 6 dams) • Architecture: PyTorch 1D-Conv + Bi-LSTM + Attention PINN")
+
+tabs = st.tabs([
+    "🌐 Live 7-Day Digital Twin",
+    "🏔️ 3D Bathymetry & Aquifer",
+    "🔥 Thermal Hysteresis & Physics",
+    "🏆 PINN Leaderboard & Ablations",
+    "🧠 Explainable AI & Conformal UQ",
+    "🌍 6-Dam Cross-Climate",
+    "📌 Real Drought & Flood Cases",
+    "🧪 CMIP6 Climate & Stress Lab",
 ])
 
-# ==================== TAB 1: LIVE FORECAST & PREDICTOR ====================
-with tab1:
-    st.subheader("🗓️ Real-Time 7-Day Weather & Reservoir Evaporation Forecast")
-    
-    loader = ReservoirDataLoader(lat=lat, lon=lon, dam_name=selected_dam)
-    with st.spinner("Fetching live weather forecast from satellite API..."):
-        try:
-            live_df = loader.fetch_live_forecast(days=7)
-            live_df = calculate_fao56_penman_monteith(live_df)
-            
-            # Predict using selected ML model
-            live_df['doy'] = live_df['date'].dt.dayofyear
-            features = ['temp_max_c', 'temp_min_c', 'temp_mean_c', 'humidity_pct', 'wind_speed_2m_ms', 'solar_radiation_mj', 'sunshine_hours', 'pressure_hpa', 'vpd_kpa', 'net_radiation_mj', 'doy']
-            
-            if selected_model_name == "FAO-56 Penman Monteith (Physics Baseline)":
-                live_df['predicted_evaporation_mm'] = (live_df['penman_evaporation_mm'] / 0.75).round(2)
-            elif artifacts and selected_model_name in artifacts['models']:
-                model_obj = artifacts['models'][selected_model_name]
-                live_df['predicted_evaporation_mm'] = model_obj.predict(live_df[features]).round(2)
-            else:
-                live_df['predicted_evaporation_mm'] = live_df['evaporation_pan_mm']
-                
-            # Volume loss calculations
-            # 1 mm over 1 km² = 1,000,000 Liters = 1,000 m³ = 0.001 MCM
-            live_df['volume_loss_liters'] = (live_df['predicted_evaporation_mm'] * surface_area * 1e6).round(0)
-            live_df['volume_loss_mcm'] = (live_df['predicted_evaporation_mm'] * surface_area * 0.001).round(4)
-            
-            # Key Summary Metric Cards
-            col1, col2, col3, col4 = st.columns(4)
-            total_7day_evap_mm = live_df['predicted_evaporation_mm'].sum()
-            total_7day_loss_liters = live_df['volume_loss_liters'].sum()
-            total_7day_loss_mcm = live_df['volume_loss_mcm'].sum()
-            pune_daily_demand_liters = 1.4e9 # Pune city daily water supply requirement ~1,400 MLD
-            days_of_water_lost = total_7day_loss_liters / pune_daily_demand_liters
-            
-            with col1:
-                st.markdown(f"""
-                <div class='metric-card'>
-                    <div class='metric-label'>7-Day Total Evaporation Depth</div>
-                    <div class='metric-value'>{total_7day_evap_mm:.2f} mm</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown(f"""
-                <div class='metric-card'>
-                    <div class='metric-label'>Total Volume Lost (Liters)</div>
-                    <div class='metric-value'>{total_7day_loss_liters/1e6:.2f} Million L</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col3:
-                st.markdown(f"""
-                <div class='metric-card'>
-                    <div class='metric-label'>Total Volume Lost (MCM)</div>
-                    <div class='metric-value'>{total_7day_loss_mcm:.3f} MCM</div>
-                </div>
-                """, unsafe_allow_html=True)
-            with col4:
-                st.markdown(f"""
-                <div class='metric-card'>
-                    <div class='metric-label'>Pune City Water Supply Equiv.</div>
-                    <div class='metric-value'>{days_of_water_lost:.1f} Days</div>
-                </div>
-                """, unsafe_allow_html=True)
-                
-            # Forecast Plot
-            fig = go.Figure()
-            fig.add_trace(go.Bar(
-                x=live_df['date'].dt.strftime('%a %d %b'),
-                y=live_df['predicted_evaporation_mm'],
-                name=f'Predicted Evaporation ({selected_model_name})',
-                marker_color='#2980b9'
-            ))
-            fig.add_trace(go.Scatter(
-                x=live_df['date'].dt.strftime('%a %d %b'),
-                y=live_df['temp_mean_c'],
-                name='Mean Temperature (°C)',
-                yaxis='y2',
-                line=dict(color='#e74c3c', width=3)
-            ))
-            
-            fig.update_layout(
-                title="7-Day Predicted Evaporation Rate vs Mean Temperature",
-                xaxis=dict(title="Date"),
-                yaxis=dict(title="Daily Evaporation Depth (mm/day)", side='left'),
-                yaxis2=dict(title="Temperature (°C)", overlaying='y', side='right'),
-                legend=dict(x=0.01, y=1.15, orientation='h'),
-                template="plotly_white",
-                height=450
-            )
-            st.plotly_chart(fig, use_container_width=True)
-            
-            st.write("### 📋 7-Day Live Meteorological & Evaporation Table")
-            display_cols = ['date', 'temp_mean_c', 'humidity_pct', 'wind_speed_2m_ms', 'solar_radiation_mj', 'predicted_evaporation_mm', 'volume_loss_liters', 'volume_loss_mcm']
-            st.dataframe(live_df[display_cols].style.format({
-                'temp_mean_c': '{:.1f} °C',
-                'humidity_pct': '{:.1f} %',
-                'wind_speed_2m_ms': '{:.2f} m/s',
-                'solar_radiation_mj': '{:.2f} MJ/m²',
-                'predicted_evaporation_mm': '{:.2f} mm',
-                'volume_loss_liters': '{:,.0f} L',
-                'volume_loss_mcm': '{:.4f} MCM'
-            }), use_container_width=True)
-            
-        except Exception as e:
-            st.error(f"Error fetching live forecast data: {e}")
-
-# ==================== TAB 2: EXPLORATORY DATA ANALYSIS ====================
-with tab2:
-    st.subheader("📊 Exploratory Data Analysis & Diagnostic Insights")
-    if hist_df is not None:
-        col_a, col_b = st.columns(2)
-        with col_a:
-            st.markdown("#### 1. Weather Feature Correlation Matrix")
-            if os.path.exists("data/eda_plots/correlation_matrix.png"):
-                st.image("data/eda_plots/correlation_matrix.png", use_container_width=True)
-        with col_b:
-            st.markdown("#### 2. Evaporation Drivers (Temperature, Solar, Humidity, Wind)")
-            if os.path.exists("data/eda_plots/evaporation_vs_weather.png"):
-                st.image("data/eda_plots/evaporation_vs_weather.png", use_container_width=True)
-                
-        st.markdown("#### 3. Temporal & Seasonal Evaporation Trends (2021-2024)")
-        if os.path.exists("data/eda_plots/seasonal_evaporation_trend.png"):
-            st.image("data/eda_plots/seasonal_evaporation_trend.png", use_container_width=True)
+# ==================== TAB 1: LIVE 7-DAY DIGITAL TWIN ====================
+with tabs[0]:
+    st.subheader(f"🗓️ Live 7-Day Coupled Forecast — {profile.name} ({profile.region})")
+    if bundle is None:
+        st.error("Trained model bundle not found. Run `python -m hydra.models.trainer` first.")
     else:
-        st.warning("Historical EDA dataset not found. Run pipeline first.")
+        try:
+            with st.spinner("Fetching live Open-Meteo forecast & running HYDRA-PINN inference..."):
+                live_raw = fetch_live_forecast(profile.lat, profile.lon, days=7)
+                live_fc = run_pinn_7day_forecast(bundle, res_key, hist_df, live_raw)
+                live_fc["dyn_area_km2"] = bathy.level_to_area(live_fc["pred_level_m"].values).round(3)
+                live_fc["evap_vol_mcm"] = (live_fc["pred_evap_mm"] * live_fc["dyn_area_km2"] * 0.001).round(4)
+                live_fc["evap_vol_ml"] = (live_fc["evap_vol_mcm"] * 1000.0).round(1)
+                # Static v1 overestimation check
+                static_vol_mcm = (live_fc["pred_evap_mm"] * profile.max_area_km2 * 0.001).sum()
+                dyn_vol_mcm = live_fc["evap_vol_mcm"].sum()
+                area_bias_pct = ((static_vol_mcm - dyn_vol_mcm) / max(dyn_vol_mcm, 1e-6)) * 100.0
 
-# ==================== TAB 3: MODEL LEADERBOARD ====================
-with tab3:
-    st.subheader("🏆 Multi-Model Performance Leaderboard & Analysis")
-    if artifacts is not None and 'leaderboard' in artifacts:
-        leaderboard = artifacts['leaderboard']
-        st.dataframe(leaderboard.style.highlight_max(subset=['R2 Score', 'NSE'], color='#d4efdf').highlight_min(subset=['RMSE (mm/day)', 'MAE (mm/day)', 'MAPE (%)'], color='#d4efdf'), use_container_width=True)
-        
-        # Leaderboard Bar Chart
-        fig_lead = px.bar(
-            leaderboard, x='Model', y='R2 Score', color='R2 Score',
-            title="Model Comparison by R² Score (Physics vs ML/DL Models)",
-            color_continuous_scale="Viridis", text_auto='.4f'
+            tot_evap_mm = live_fc["pred_evap_mm"].sum()
+            pune_days = (dyn_vol_mcm * 1e9) / PUNE_DAILY_DEMAND_LITERS
+            end_lvl = live_fc["pred_level_m"].iloc[-1]
+            end_gw = live_fc["pred_gw_bgl_m"].iloc[-1]
+
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.markdown(f"<div class='kpi-card'><div class='kpi-label'>7-Day Evaporation Depth</div><div class='kpi-val'>{tot_evap_mm:.2f} mm</div><div class='kpi-delta'>Mean {tot_evap_mm/7:.2f} mm/day</div></div>", unsafe_allow_html=True)
+            with c2:
+                st.markdown(f"<div class='kpi-card'><div class='kpi-label'>Dynamic Volumetric Loss</div><div class='kpi-val'>{dyn_vol_mcm:.3f} MCM</div><div class='kpi-delta'>{pune_days:.2f} Days Pune Supply (v1 static bias: +{area_bias_pct:.1f}%)</div></div>", unsafe_allow_html=True)
+            with c3:
+                st.markdown(f"<div class='kpi-card'><div class='kpi-label'>Day-7 Reservoir Level</div><div class='kpi-val'>{end_lvl:.2f} m ASL</div><div class='kpi-delta'>Dynamic Area: {live_fc['dyn_area_km2'].iloc[-1]:.2f} km²</div></div>", unsafe_allow_html=True)
+            with c4:
+                st.markdown(f"<div class='kpi-card'><div class='kpi-label'>Day-7 Groundwater Table</div><div class='kpi-val'>{end_gw:.2f} m BGL</div><div class='kpi-delta'>Coupled Darcy Aquifer Well</div></div>", unsafe_allow_html=True)
+
+            fig_fc = go.Figure()
+            x_d = live_fc["date"].dt.strftime("%a %d %b")
+            fig_fc.add_trace(go.Scatter(x=x_d, y=live_fc["evap_hi95"], mode="lines", line=dict(width=0), showlegend=False))
+            fig_fc.add_trace(go.Scatter(
+                x=x_d, y=live_fc["evap_lo95"], mode="lines", line=dict(width=0),
+                fill="tonexty", fillcolor="rgba(2, 132, 199, 0.18)", name="95% Conformal Uncertainty Band"
+            ))
+            fig_fc.add_trace(go.Scatter(
+                x=x_d, y=live_fc["pred_evap_mm"], mode="lines+markers",
+                line=dict(color="#0284c7", width=3), name="HYDRA-PINN Evaporation (mm/day)"
+            ))
+            fig_fc.add_trace(go.Bar(
+                x=x_d, y=live_fc["precip_mm"], name="Forecast Rainfall (mm)",
+                marker_color="rgba(16, 185, 129, 0.45)", yaxis="y2"
+            ))
+            fig_fc.update_layout(
+                title="7-Day Coupled Evaporation Forecast with 95% Split Conformal Prediction Bounds",
+                yaxis=dict(title="Open-Water Evaporation (mm/day)"),
+                yaxis2=dict(title="Rainfall (mm)", overlaying="y", side="right", showgrid=False),
+                template="plotly_white", height=420, legend=dict(orientation="h", y=1.12),
+            )
+            st.plotly_chart(fig_fc, use_container_width=True)
+
+            st.dataframe(
+                live_fc[["date", "temp_mean_c", "humidity_pct", "solar_rad_mj", "pred_evap_mm", "evap_lo95", "evap_hi95", "pred_level_m", "dyn_area_km2", "pred_gw_bgl_m", "evap_vol_ml"]],
+                use_container_width=True,
+            )
+        except Exception as e:
+            st.warning(f"Live Open-Meteo forecast temporarily unavailable ({e}). Displaying latest 7-day historical state instead.")
+            st.dataframe(hist_df.tail(7)[["date", "temp_mean_c", "evap_lake_mm", "water_level_m", "surface_area_km2", "gw_depth_bgl_m"]], use_container_width=True)
+
+# ==================== TAB 2: 3D BATHYMETRY & AQUIFER CROSS-SECTION ====================
+with tabs[1]:
+    st.subheader(f"🏔️ Interactive 3D Reservoir Bathymetry & Coupled Aquifer Cross-Section — {profile.name}")
+    fill_pct = st.slider("Simulate Reservoir Storage Fill (% of Gross Capacity):", min_value=10, max_value=100, value=int(hist_df["storage_pct"].iloc[-1]), step=2)
+    sim_vol = profile.max_capacity_mcm * (fill_pct / 100.0)
+    sim_lvl = bathy.storage_to_level(sim_vol)
+    sim_area = bathy.storage_to_area(sim_vol)
+    sim_depth = bathy.storage_to_mean_depth(sim_vol)
+    sim_ndwi = bathy.ndwi_water_fraction(sim_vol)
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Active Storage", f"{sim_vol:.1f} MCM", f"{fill_pct}% Full")
+    m2.metric("Water Surface Elevation", f"{sim_lvl:.2f} m ASL", f"Mean Depth: {sim_depth:.1f} m")
+    m3.metric("Dynamic Exposed Area", f"{sim_area:.2f} km²", f"NDWI Footprint: {sim_ndwi*100:.1f}%")
+    m4.metric("Static-Area Bias Avoided", f"{((profile.max_area_km2 - sim_area)/max(sim_area,0.1))*100:.1f}%", "vs. v1 fixed area")
+
+    col3d, col2d = st.columns([1.25, 1.0])
+    with col3d:
+        X, Y, Z = bathy.generate_3d_basin_mesh(grid_n=48)
+        Z_water = np.where(Z <= sim_lvl, sim_lvl, np.nan)
+        fig3d = go.Figure()
+        fig3d.add_trace(go.Surface(
+            x=X, y=Y, z=Z, colorscale="Earth", opacity=0.92, showscale=False, name="Basin Bathymetry"
+        ))
+        fig3d.add_trace(go.Surface(
+            x=X, y=Y, z=Z_water, colorscale=[[0, "rgba(2,132,199,0.72)"], [1, "rgba(56,189,248,0.72)"]],
+            showscale=False, name="Water Surface"
+        ))
+        fig3d.update_layout(
+            title=f"3D Reservoir Basin Mesh (Water Level = {sim_lvl:.2f} m ASL)",
+            scene=dict(xaxis_title="East-West (km)", yaxis_title="North-South (km)", zaxis_title="Elevation (m ASL)"),
+            height=470, margin=dict(l=0, r=0, t=40, b=0),
         )
-        fig_lead.update_layout(template="plotly_white", height=400)
-        st.plotly_chart(fig_lead, use_container_width=True)
-        
-        # Test Set Prediction Comparison
-        test_df = artifacts['test_predictions']
-        st.markdown("#### 📈 Model Predictions vs Actual Hardware Evaporation Pan (Test Set)")
-        fig_comp = go.Figure()
-        fig_comp.add_trace(go.Scatter(x=test_df['date'], y=test_df['Actual_Pan_Evaporation'], name='Actual Pan Sensor', line=dict(color='black', width=2)))
-        
-        for m_name in leaderboard['Model']:
-            if m_name in test_df.columns:
-                fig_comp.add_trace(go.Scatter(x=test_df['date'], y=test_df[m_name], name=m_name, line=dict(width=1.5), visible='legendonly' if 'Ridge' in m_name else True))
-                
-        fig_comp.update_layout(title="Time Series Comparison of Test Set Predictions", template="plotly_white", height=450)
-        st.plotly_chart(fig_comp, use_container_width=True)
+        st.plotly_chart(fig3d, use_container_width=True)
 
-# ==================== TAB 4: VOLUMETRIC LOSS & WATER LEVEL ====================
-with tab4:
-    st.subheader("💧 Volumetric Water Loss & Reservoir Level Calculator")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        calc_area = st.number_input("Current Reservoir Surface Area (km²):", value=float(surface_area), min_value=0.1)
-        calc_evap_rate = st.number_input("Daily Evaporation Rate (mm/day):", value=6.5, min_value=0.1, max_value=25.0)
-        calc_days = st.slider("Forecast Duration (Days):", min_value=1, max_value=90, value=30)
-        
-    with col2:
-        calc_current_storage = st.number_input("Current Dam Storage (Million m³ / MCM):", value=float(capacity_mcm * 0.75), min_value=0.1)
-        calc_max_storage = float(capacity_mcm)
-        
-    # Volumetric calculations
-    total_depth_mm = calc_evap_rate * calc_days
-    total_loss_m3 = (calc_evap_rate * 0.001) * (calc_area * 1e6) * calc_days
-    total_loss_liters = total_loss_m3 * 1000
-    total_loss_mcm = total_loss_m3 / 1e6
-    
-    remaining_storage = max(0.0, calc_current_storage - total_loss_mcm)
-    pct_storage_lost = (total_loss_mcm / calc_current_storage) * 100 if calc_current_storage > 0 else 0
-    water_level_drop_cm = (total_depth_mm / 10.0)
-    
-    st.markdown("---")
-    st.markdown(f"### 📊 Projected Volumetric Loss over {calc_days} Days")
-    
-    mc1, mc2, mc3, mc4 = st.columns(4)
-    mc1.metric("Total Evaporation Depth", f"{total_depth_mm:.1f} mm", f"Water Drop: {water_level_drop_cm:.1f} cm")
-    mc2.metric("Total Volume Lost", f"{total_loss_liters/1e9:.3f} Billion L", f"{total_loss_mcm:.2f} MCM")
-    mc3.metric("Storage Depletion", f"{pct_storage_lost:.2f} %", f"Remaining: {remaining_storage:.2f} MCM")
-    mc4.metric("Pune City Supply Equiv.", f"{total_loss_liters/1.4e9:.1f} Days of Water")
+    with col2d:
+        # 2D Coupled Reservoir - Dam Wall - Darcy-Dupuit Phreatic Aquifer Cross-Section
+        dist_m = np.linspace(0, profile.aquifer_dist_m * 1.5, 60)
+        h_base = profile.dead_level_m - 12.0
+        gw_well_head = sim_lvl - 2.2 - 0.12 * (profile.frl_m - sim_lvl)
+        # Dupuit-Forchheimer unconfined phreatic surface profile from dam bank to observation well
+        h0_sq = max(sim_lvl - h_base, 1.0) ** 2
+        h1_sq = max(gw_well_head - h_base, 1.0) ** 2
+        phreatic_asl = h_base + np.sqrt(np.maximum(1.0, h0_sq - (h0_sq - h1_sq) * (dist_m / (profile.aquifer_dist_m * 1.5))))
+        ground_line = np.full_like(dist_m, profile.ground_elev_m)
 
-    # Gauge Chart
-    fig_gauge = go.Figure(go.Indicator(
-        mode="gauge+number+delta",
-        value=remaining_storage,
-        domain={'x': [0, 1], 'y': [0, 1]},
-        title={'text': "Reservoir Available Storage (MCM)"},
-        delta={'reference': calc_current_storage, 'increasing': {'color': "green"}},
-        gauge={
-            'axis': {'range': [0, calc_max_storage]},
-            'bar': {'color': "#2980b9"},
-            'steps': [
-                {'range': [0, calc_max_storage * 0.25], 'color': "#fadbd8"},
-                {'range': [calc_max_storage * 0.25, calc_max_storage * 0.75], 'color': "#fdebd0"},
-                {'range': [calc_max_storage * 0.75, calc_max_storage], 'color': "#d4efdf"}
-            ]
-        }
-    ))
-    fig_gauge.update_layout(height=350, template="plotly_white")
-    st.plotly_chart(fig_gauge, use_container_width=True)
+        fig_aq = go.Figure()
+        # Reservoir side (-200m to 0m)
+        fig_aq.add_trace(go.Scatter(x=[-200, 0, 0, -200], y=[profile.dead_level_m, profile.dead_level_m, sim_lvl, sim_lvl], fill="toself", fillcolor="rgba(2,132,199,0.55)", line=dict(color="#0284c7"), name="Reservoir Water"))
+        # Dam wall
+        fig_aq.add_trace(go.Scatter(x=[-15, 15, 5, -5], y=[profile.dead_level_m, profile.dead_level_m, profile.frl_m + 3, profile.frl_m + 3], fill="toself", fillcolor="#64748b", line=dict(color="#334155"), name="Dam Embankment"))
+        # Ground surface & aquifer phreatic line
+        fig_aq.add_trace(go.Scatter(x=dist_m, y=ground_line, mode="lines", line=dict(color="#78350f", width=2.5), name="Ground Surface"))
+        fig_aq.add_trace(go.Scatter(x=dist_m, y=phreatic_asl, mode="lines", fill="tonexty", fillcolor="rgba(180,83,9,0.12)", line=dict(color="#7c3aed", width=3, dash="dash"), name="Groundwater Phreatic Table"))
+        fig_aq.add_trace(go.Scatter(x=[profile.aquifer_dist_m], y=[gw_well_head], mode="markers+text", marker=dict(size=11, color="#7c3aed"), text=[f"Well: {profile.ground_elev_m - gw_well_head:.1f}m BGL"], textposition="top center", name="Observation Well"))
+        fig_aq.update_layout(
+            title="Coupled Reservoir–Aquifer Cross-Section (Darcy-Boussinesq)",
+            xaxis_title="Distance from Dam Bank (m)", yaxis_title="Elevation (m ASL)",
+            template="plotly_white", height=470, legend=dict(orientation="h", y=-0.2),
+        )
+        st.plotly_chart(fig_aq, use_container_width=True)
 
-# ==================== TAB 5: WHAT-IF CLIMATE SIMULATOR ====================
-with tab5:
-    st.subheader("🧪 'What-If' Climate Change & Pan Calibration Simulator")
-    
-    st.write("Simulate how temperature rise, solar radiation increase, or wind speed changes impact daily reservoir evaporation loss.")
-    
-    sc_col1, sc_col2, sc_col3 = st.columns(3)
-    with sc_col1:
-        temp_delta = st.slider("Temperature Rise (°C):", 0.0, 5.0, 1.5, step=0.5)
-    with sc_col2:
-        humidity_delta = st.slider("Relative Humidity Shift (%):", -20.0, 20.0, -5.0, step=1.0)
-    with sc_col3:
-        wind_delta = st.slider("Wind Speed Change (m/s):", -2.0, 3.0, 0.5, step=0.2)
-        
-    if hist_df is not None:
-        sim_df = hist_df.copy()
-        sim_df['temp_mean_c'] += temp_delta
-        sim_df['temp_max_c'] += temp_delta
-        sim_df['temp_min_c'] += temp_delta
-        sim_df['humidity_pct'] = np.clip(sim_df['humidity_pct'] + humidity_delta, 10, 100)
-        sim_df['wind_speed_2m_ms'] = np.maximum(0.2, sim_df['wind_speed_2m_ms'] + wind_delta)
-        
-        sim_df = calculate_fao56_penman_monteith(sim_df)
-        
-        base_avg_evap = hist_df['evaporation_pan_mm'].mean()
-        sim_avg_evap = sim_df['evaporation_pan_mm'].mean()
-        pct_increase = ((sim_avg_evap - base_avg_evap) / base_avg_evap) * 100
-        
-        st.info(f"🔥 **Baseline Avg Evaporation:** {base_avg_evap:.2f} mm/day | 🧪 **Simulated Avg Evaporation:** {sim_avg_evap:.2f} mm/day | 📈 **Net Increase:** +{pct_increase:.1f}%")
-        
-        fig_sim = go.Figure()
-        fig_sim.add_trace(go.Scatter(x=hist_df['date'], y=hist_df['evaporation_pan_mm'], name="Historical Baseline Evaporation", line=dict(color="#2980b9", width=1.5)))
-        fig_sim.add_trace(go.Scatter(x=sim_df['date'], y=sim_df['evaporation_pan_mm'], name="Simulated Evaporation (+Climate Shift)", line=dict(color="#e74c3c", width=1.5)))
-        fig_sim.update_layout(title="Climate Shift Simulation vs Historical Evaporation Baseline", template="plotly_white", height=400)
-        st.plotly_chart(fig_sim, use_container_width=True)
+    # Disentanglement historical chart
+    st.markdown("### 💧 Disentangling Natural Losses: Atmospheric Evaporation vs. Subsurface Aquifer Seepage")
+    recent = hist_df.tail(730)
+    fig_dis = go.Figure()
+    fig_dis.add_trace(go.Scatter(x=recent["date"], y=recent["evap_vol_mcm"], stackgroup="one", name="Atmospheric Evaporative Loss (MCM/day)", line=dict(color="#f97316")))
+    fig_dis.add_trace(go.Scatter(x=recent["date"], y=np.maximum(recent["seep_vol_mcm"], 0.0), stackgroup="one", name="Subsurface Aquifer Seepage (MCM/day)", line=dict(color="#0ea5e9")))
+    fig_dis.update_layout(template="plotly_white", height=340, yaxis_title="Daily Natural Loss (MCM/day)")
+    st.plotly_chart(fig_dis, use_container_width=True)
 
-# Footer
-st.markdown("---")
-st.markdown("<div style='text-align: center; color: #7f8c8d;'>Semester Main Project: AI-Based Reservoir Evaporation & Water Level Prediction System | Khadakwasla Dam Baseline & Global Location Platform</div>", unsafe_allow_html=True)
+# ==================== TAB 3: THERMAL HYSTERESIS & 5-PHYSICS BENCHMARKS ====================
+with tabs[2]:
+    st.subheader("🔥 1D Deep-Lake Thermal Stratification (G ≠ 0) & 5-Physics Benchmarks")
+    m_avg = hist_df.groupby("month")[["temp_mean_c", "water_temp_c", "heat_flux_g_mj", "evap_lake_mm", "phys_fao56_pm_mm", "phys_finch_open_mm"]].mean().reset_index()
+
+    col_h1, col_h2 = st.columns(2)
+    with col_h1:
+        fig_hys = go.Figure()
+        fig_hys.add_trace(go.Scatter(
+            x=m_avg["temp_mean_c"], y=m_avg["water_temp_c"], mode="lines+markers+text",
+            text=[f"M{m}" for m in m_avg["month"]], textposition="top center",
+            line=dict(color="#0284c7", width=3), name="Thermal Lag Loop"
+        ))
+        tmin, tmax = m_avg["temp_mean_c"].min() - 1, m_avg["temp_mean_c"].max() + 1
+        fig_hys.add_trace(go.Scatter(x=[tmin, tmax], y=[tmin, tmax], mode="lines", line=dict(color="gray", dash="dash"), name="1:1 No-Lag Line"))
+        fig_hys.update_layout(title="Seasonal Thermal Hysteresis: Air Temp vs. Water Temp", xaxis_title="Mean Air Temp (°C)", yaxis_title="Reservoir Surface Water Temp (°C)", template="plotly_white", height=400)
+        st.plotly_chart(fig_hys, use_container_width=True)
+
+    with col_h2:
+        fig_g = go.Figure(go.Bar(
+            x=m_avg["month"], y=m_avg["heat_flux_g_mj"],
+            marker_color=["#ef4444" if v > 0 else "#3b82f6" for v in m_avg["heat_flux_g_mj"]],
+        ))
+        fig_g.update_layout(title="Monthly Water-Body Heat Storage Flux G (MJ/m²/day)", xaxis_title="Month", yaxis_title="G > 0 Warming | G < 0 Heat Release", template="plotly_white", height=400)
+        st.plotly_chart(fig_g, use_container_width=True)
+
+    if physics_bench_df is not None:
+        st.markdown("### ⚖️ Classical Hydrological Physics Equations Benchmark (2024–2025 Test Set)")
+        st.dataframe(physics_bench_df.style.highlight_max(subset=["R2", "NSE", "KGE"], color="#d1fae5").highlight_min(subset=["RMSE", "MAE"], color="#d1fae5"), use_container_width=True)
+
+# ==================== TAB 4: PINN LEADERBOARD & ABLATIONS ====================
+with tabs[3]:
+    st.subheader("🏆 HYDRA-PINN Multi-Task Leaderboard & Formal Ablation Study (Khadakwasla 2024–2025 Held-Out Test)")
+    if leaderboard_df is not None:
+        st.dataframe(
+            leaderboard_df.style.highlight_max(subset=["Evap_R2", "Evap_KGE", "Level_R2", "GW_R2"], color="#d1fae5")
+            .highlight_min(subset=["Evap_RMSE", "Level_RMSE_m", "GW_RMSE_m", "Mono_Violation_pct"], color="#d1fae5"),
+            use_container_width=True,
+        )
+
+        c_a, c_b = st.columns(2)
+        with c_a:
+            fig_kge = px.bar(leaderboard_df.sort_values("Evap_KGE"), x="Evap_KGE", y="Model", orientation="h", color="Evap_KGE", color_continuous_scale="Blues", title="Evaporation Kling-Gupta Efficiency (KGE)", text_auto=".4f")
+            fig_kge.update_layout(template="plotly_white", height=380)
+            st.plotly_chart(fig_kge, use_container_width=True)
+        with c_b:
+            fig_mv = px.bar(leaderboard_df.sort_values("Mono_Violation_pct", ascending=False), x="Mono_Violation_pct", y="Model", orientation="h", color="Mono_Violation_pct", color_continuous_scale="RdYlGn_r", title="Thermodynamic Monotonicity Violation Rate (%) Under +2°C", text_auto=".2f")
+            fig_mv.update_layout(template="plotly_white", height=380)
+            st.plotly_chart(fig_mv, use_container_width=True)
+
+    if test_preds_df is not None:
+        target_view = st.radio("Inspect Coupled Test-Set Predictions:", ["Open-Water Evaporation (mm/day)", "Reservoir Water Level (m ASL)", "Groundwater Table Depth (m BGL)"], horizontal=True)
+        fig_t = go.Figure()
+        if "Evaporation" in target_view:
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["evap_lake_mm"], name="Observed Reference", line=dict(color="#0f172a", width=1.6)))
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["HYDRA_PINN_evap"], name="HYDRA-PINN (Full Physics)", line=dict(color="#0284c7", width=1.5)))
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["BiLSTM_NoPhys_evap"], name="Bi-LSTM (No Physics)", line=dict(color="#ef4444", width=1.1, dash="dot")))
+        elif "Water Level" in target_view:
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["water_level_m"], name="Observed Water Level", line=dict(color="#0f172a", width=1.8)))
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["HYDRA_PINN_level"], name="HYDRA-PINN Level", line=dict(color="#059669", width=1.6, dash="dash")))
+        else:
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["gw_depth_bgl_m"], name="Observed GW Depth", line=dict(color="#0f172a", width=1.8)))
+            fig_t.add_trace(go.Scatter(x=test_preds_df["date"], y=test_preds_df["HYDRA_PINN_gw"], name="HYDRA-PINN GW Depth", line=dict(color="#7c3aed", width=1.6, dash="dash")))
+        fig_t.update_layout(template="plotly_white", height=400, title=f"2024–2025 Held-Out Test Set: {target_view}")
+        st.plotly_chart(fig_t, use_container_width=True)
+
+# ==================== TAB 5: XAI & CONFORMAL UNCERTAINTY ====================
+with tabs[4]:
+    st.subheader("🧠 Mechanistic Explainable AI (Integrated Gradients) & Conformal Prediction")
+    if summary is not None:
+        conf = summary["conformal"]
+        cc1, cc2, cc3 = st.columns(3)
+        cc1.metric("Evaporation 95% Conformal Band", f"±{conf['conformal_evap']['q_95']} mm/d", f"Verified Coverage: {conf['conformal_evap']['cov_95']}%")
+        cc2.metric("Water Level 95% Conformal Band", f"±{conf['conformal_level']['q_95']} m", f"Verified Coverage: {conf['conformal_level']['cov_95']}%")
+        cc3.metric("Groundwater 95% Conformal Band", f"±{conf['conformal_gw']['q_95']} m BGL", f"Verified Coverage: {conf['conformal_gw']['cov_95']}%")
+
+        xai = summary["xai"]
+        x_col1, x_col2 = st.columns(2)
+        with x_col1:
+            t_choice = st.selectbox("Select Target for Feature Attribution:", ["evap_lake_mm", "water_level_m", "gw_depth_bgl_m"])
+            imp_df = pd.DataFrame(list(xai["feature_importance_pct"][t_choice].items()), columns=["Feature", "Attribution (%)"]).sort_values("Attribution (%)")
+            fig_imp = px.bar(imp_df, x="Attribution (%)", y="Feature", orientation="h", color="Attribution (%)", color_continuous_scale="Teal", title=f"Integrated Gradients Attribution — {t_choice}")
+            fig_imp.update_layout(template="plotly_white", height=420)
+            st.plotly_chart(fig_imp, use_container_width=True)
+
+        with x_col2:
+            attn_df = pd.DataFrame(list(xai["temporal_attention_weights"].items()), columns=["Lag Step", "Attention Weight"])
+            fig_att = px.line(attn_df, x="Lag Step", y="Attention Weight", markers=True, title="14-Day Temporal Memory Attention Profile (HYDRA-PINN)")
+            fig_att.update_layout(template="plotly_white", height=420)
+            st.plotly_chart(fig_att, use_container_width=True)
+
+        # Seasonal Attribution Table
+        st.markdown("### 🌦️ Seasonal Shift in Evaporation Drivers (Summer vs. Monsoon vs. Winter)")
+        seas_df = pd.DataFrame(xai["seasonal_evap_attribution_pct"])
+        st.dataframe(seas_df.style.background_gradient(cmap="Blues"), use_container_width=True)
+
+# ==================== TAB 6: MULTI-CLIMATIC 6-DAM GENERALIZATION ====================
+with tabs[5]:
+    st.subheader("🌍 Cross-Climatic Generalization Across 6 Indian Hydrological Regimes (26-Year ERA5)")
+    if cross_climate_df is not None:
+        st.dataframe(cross_climate_df.style.highlight_max(subset=["Evap_R2", "Evap_KGE", "Level_R2", "GW_R2"], color="#d1fae5"), use_container_width=True)
+        fig_cc = px.bar(
+            cross_climate_df.melt(id_vars=["Reservoir", "Climate"], value_vars=["Evap_R2", "Level_R2", "GW_R2"], var_name="Target", value_name="Test R²"),
+            x="Reservoir", y="Test R²", color="Target", barmode="group",
+            title="HYDRA-PINN Multi-Task Held-Out Test R² Across 6 Climatic Zones (2023–2025)",
+            text_auto=".3f",
+        )
+        fig_cc.update_layout(template="plotly_white", height=420, yaxis_range=[0.7, 1.02])
+        st.plotly_chart(fig_cc, use_container_width=True)
+
+# ==================== TAB 7: REAL HISTORICAL DROUGHT & FLOOD CASE STUDIES ====================
+with tabs[6]:
+    st.subheader("📌 Real Historical Indian Drought, Heatwave & Flood Case Studies (2000–2025 ERA5)")
+    case_titles = {c["title"]: c for c in HISTORICAL_CASES}
+    sel_case_title = st.selectbox("Select Real Historical Hydrological Event:", list(case_titles.keys()))
+    case = case_titles[sel_case_title]
+    c_prof = RESERVOIRS[case["reservoir_key"]]
+    c_df = load_reservoir_dataset(case["reservoir_key"])
+    ev_df = c_df[(c_df["date"] >= case["start_date"]) & (c_df["date"] <= case["end_date"])].copy()
+
+    st.info(f"**{case['title']}** — *{c_prof.name} ({c_prof.region}, {c_prof.climate_zone})*  \n{case['description']}")
+
+    ec1, ec2, ec3, ec4 = st.columns(4)
+    ec1.metric("Peak Daily Evaporation", f"{ev_df['evap_lake_mm'].max():.2f} mm/d", f"Mean: {ev_df['evap_lake_mm'].mean():.2f} mm/d")
+    ec2.metric("Storage Swing", f"{ev_df['storage_pct'].min():.1f}% – {ev_df['storage_pct'].max():.1f}%", f"Min Level: {ev_df['water_level_m'].min():.1f} m ASL")
+    ec3.metric("Groundwater Table Range", f"{ev_df['gw_depth_bgl_m'].min():.1f} – {ev_df['gw_depth_bgl_m'].max():.1f} m BGL", "Coupled Aquifer Response")
+    ec4.metric("Total Evap Volume Lost", f"{ev_df['evap_vol_mcm'].sum():.2f} MCM", f"Evap Share: {ev_df['evap_share_pct'].mean():.1f}%")
+
+    fig_case = go.Figure()
+    fig_case.add_trace(go.Scatter(x=ev_df["date"], y=ev_df["water_level_m"], name="Reservoir Water Level (m ASL)", line=dict(color="#0284c7", width=2.4)))
+    fig_case.add_trace(go.Scatter(x=ev_df["date"], y=ev_df["evap_lake_mm"], name="Open-Water Evaporation (mm/day)", line=dict(color="#f97316", width=1.6), yaxis="y2"))
+    fig_case.update_layout(
+        title=f"Coupled Hydrological Signature: {case['title']}",
+        yaxis=dict(title="Reservoir Water Level (m ASL)"),
+        yaxis2=dict(title="Evaporation (mm/day)", overlaying="y", side="right", showgrid=False),
+        template="plotly_white", height=390, legend=dict(orientation="h", y=1.12),
+    )
+    st.plotly_chart(fig_case, use_container_width=True)
+
+    fig_case_gw = go.Figure()
+    fig_case_gw.add_trace(go.Scatter(x=ev_df["date"], y=ev_df["gw_depth_bgl_m"], name="Groundwater Table Depth (m BGL)", line=dict(color="#7c3aed", width=2.2)))
+    fig_case_gw.add_trace(go.Bar(x=ev_df["date"], y=ev_df["precip_mm"], name="Daily Rainfall (mm)", marker_color="rgba(16,185,129,0.45)", yaxis="y2"))
+    fig_case_gw.update_yaxes(autorange="reversed", title="GW Depth Below Ground (m BGL)")
+    fig_case_gw.update_layout(
+        title="Riparian Groundwater Table Response & Rainfall Recharge",
+        yaxis2=dict(title="Rainfall (mm)", overlaying="y", side="right", showgrid=False),
+        template="plotly_white", height=340, legend=dict(orientation="h", y=1.12),
+    )
+    st.plotly_chart(fig_case_gw, use_container_width=True)
+
+# ==================== TAB 8: CMIP6 CLIMATE & GROUNDWATER STRESS LAB ====================
+with tabs[7]:
+    st.subheader(f"🧪 CMIP6 Climate Warming & Aquifer Pumping Stress Simulator — {profile.name}")
+    s1, s2, s3 = st.columns(3)
+    with s1:
+        t_delta = st.slider("CMIP6 Temperature Warming (°C):", 0.0, 4.5, 2.0, step=0.5)
+    with s2:
+        p_deficit = st.slider("Monsoon Rainfall Shift (%):", -40, 20, -15, step=5)
+    with s3:
+        pump_mult = st.slider("Groundwater Pumping Stress (×):", 0.5, 2.0, 1.3, step=0.1)
+
+    base_2yr = hist_df.tail(730).copy()
+    stress_df = run_coupled_hydrology_simulation(
+        base_2yr[["date", "temp_max_c", "temp_min_c", "temp_mean_c", "humidity_pct", "wind_10m_ms", "wind_2m_ms", "solar_rad_mj", "precip_mm", "pressure_hpa", "era5_et0_mm", "doy", "month", "year", "sin_doy", "cos_doy"]],
+        profile=profile,
+        initial_fill_ratio=float(base_2yr["storage_pct"].iloc[0] / 100.0),
+        temp_delta_c=t_delta,
+        precip_scale=1.0 + p_deficit / 100.0,
+        pumping_scale=pump_mult,
+    )
+
+    d_evap = ((stress_df["evap_lake_mm"].mean() - base_2yr["evap_lake_mm"].mean()) / base_2yr["evap_lake_mm"].mean()) * 100.0
+    d_lvl = stress_df["water_level_m"].min() - base_2yr["water_level_m"].min()
+    d_gw = stress_df["gw_depth_bgl_m"].max() - base_2yr["gw_depth_bgl_m"].max()
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Mean Evaporation Shift", f"{stress_df['evap_lake_mm'].mean():.2f} mm/d", f"{d_evap:+.1f}% vs Baseline")
+    k2.metric("Minimum Reservoir Level", f"{stress_df['water_level_m'].min():.2f} m ASL", f"{d_lvl:+.2f} m drop")
+    k3.metric("Deepest Groundwater Table", f"{stress_df['gw_depth_bgl_m'].max():.2f} m BGL", f"{d_gw:+.2f} m deeper")
+
+    fig_st = go.Figure()
+    fig_st.add_trace(go.Scatter(x=base_2yr["date"], y=base_2yr["gw_depth_bgl_m"], name="Baseline Groundwater Table (m BGL)", line=dict(color="#0284c7", width=2)))
+    fig_st.add_trace(go.Scatter(x=stress_df["date"], y=stress_df["gw_depth_bgl_m"], name=f"Stressed (+{t_delta}°C, {p_deficit}% Rain, {pump_mult}× Pump)", line=dict(color="#ef4444", width=2)))
+    fig_st.update_yaxes(autorange="reversed", title="Depth Below Ground Level (m BGL)")
+    fig_st.update_layout(title="Simulated Groundwater Table Drawdown Under Compound Climate + Pumping Stress", template="plotly_white", height=400)
+    st.plotly_chart(fig_st, use_container_width=True)
